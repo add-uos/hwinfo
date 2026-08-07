@@ -73,6 +73,14 @@ Don't forget to also specify --<\fIHARDWARE_ITEM\fR> to trigger any device probi
 Dump hardware data base. \fIN\fR is either 0 for the external data base in
 /var/lib/hardware, or 1 for the internal data base.
 .TP
+\fB--format \fIN\fR
+Select an alternative output format. \fIN\fR=0 is the default text format,
+\fIN\fR=1 a slightly more machine-friendly text format, \fIN\fR=2 JSON output
+(structured; keys mirror the text labels such as "Hardware Class"). Set the
+environment variable \fBHWINFO_JSON_LOWERCASE\fR to any non-empty value to emit
+all-lowercase keys with underscores instead of spaces. \fIN\fR=3 is reserved
+for a future format.
+.TP
 \fB--version\fR
 Print libhd version.
 .TP

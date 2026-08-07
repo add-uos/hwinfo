@@ -2886,6 +2886,10 @@ void hddb_dump(hddb2_data_t *hddb, FILE *f);
 /* implemented in hdp.c */
 void hd_dump_entry(hd_data_t *hd_data, hd_t *hd, FILE *f);
 
+/* implemented in hd_json.c -- JSON output (dformat == 2) */
+void hd_dump_entry_json(hd_data_t *hd_data, hd_t *hd, FILE *f);
+void hd_dump_list_json(hd_data_t *hd_data, hd_t *hd, FILE *f);
+
 /* implemented in cdrom.c */
 cdrom_info_t *hd_read_cdrom_info(hd_data_t *hd_data, hd_t *hd);
 

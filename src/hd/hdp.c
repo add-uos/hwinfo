@@ -45,6 +45,8 @@ static char *print_dev_num(hd_dev_num_t *d);
  */
 API_SYM void hd_dump_entry(hd_data_t *hd_data, hd_t *h, FILE *f)
 {
+  if(hd_data->flags.dformat == 2) { hd_dump_entry_json(hd_data, h, f); return; }
+
   char *s, *a0, *a1, *a2, *s1, *s2;
   char buf1[32], buf2[32];
   hd_t *hd_tmp;

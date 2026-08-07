@@ -37,6 +37,30 @@ static int listplus = 0;
 static int test = 0;
 static int is_short = 0;
 
+/* print a C string as a JSON-escaped string (with quotes) */
+static void json_print_string(FILE *f, const char *s)
+{
+  const unsigned char *p;
+  fputc('"', f);
+  if(s) {
+    for(p = (const unsigned char *)s; *p; p++) {
+      switch(*p) {
+        case '"':  fputs("\\\"", f); break;
+        case '\\': fputs("\\\\", f); break;
+        case '\n': fputs("\\n", f); break;
+        case '\r': fputs("\\r", f); break;
+        case '\t': fputs("\\t", f); break;
+        case '\b': fputs("\\b", f); break;
+        case '\f': fputs("\\f", f); break;
+        default:
+          if(*p < 0x20) fprintf(f, "\\u%04x", *p);
+          else fputc(*p, f);
+      }
+    }
+  }
+  fputc('"', f);
+}
+
 static char *showconfig = NULL;
 static char *saveconfig = NULL;
 static hd_hw_item_t hw_item[100] = { };
@@ -50,6 +74,8 @@ void dump_packages(hd_data_t *hd_data);
 void do_hw(hd_data_t *hd_data, FILE *f, int hw_item);
 void do_hw_multi(hd_data_t *hd_data, FILE *f, hd_hw_item_t *hw_items);
 void do_short(hd_data_t *hd_data, hd_t *hd, FILE *f);
+void do_short_json(hd_data_t *hd_data, hd_t *hd, FILE *f);
+void dump_json_doc(hd_data_t *hd_data, hd_t *hd0, FILE *out, int short_mode);
 void do_test(hd_data_t *hd_data);
 void help(void);
 void dump_db_raw(hd_data_t *hd_data);
@@ -354,6 +380,9 @@ int main(int argc, char **argv)
 
       if(opt.root) do_chroot(hd_data, opt.root);
 
+      /* In JSON mode force a single combined document (use do_hw_multi). */
+      if(hd_data->flags.dformat == 2) opt.separate = 0;
+
       if(opt.separate || hw_items <= 1) {
         for(i = 0; i < hw_items; i++) {
           if(i) fputc('\n', f ? f : stdout);
@@ -572,12 +601,18 @@ void do_hw(hd_data_t *hd_data, FILE *f, int hw_item)
   }
 
   if(hw_item == 2002) {
+    if(hd_data->flags.dformat == 2) {
+      FILE *out = f ? f : stdout;
+      fprintf(out, "{\n  \"hwinfo\": {\n    \"version\": \"%s\",\n    \"SMP\": %s\n  }\n}\n",
+        hd_version() ?: "", smp < 0 ? "null" : smp > 0 ? "true" : "false");
+    } else {
     fprintf(f ? f : stdout,
       "SMP support: %s",
       smp < 0 ? "unknown" : smp > 0 ? "yes" : "no"
     );
     if(smp > 0) fprintf(f ? f : stdout, " (%u cpus)", smp);
     fprintf(f ? f : stdout, "\n");
+    }
   }
   else if(hw_item == 2003) {
     c_arch = hd_cpu_arch(hd_data);
@@ -672,16 +707,38 @@ void do_hw(hd_data_t *hd_data, FILE *f, int hw_item)
         break;
     }
 
+    if(hd_data->flags.dformat == 2) {
+      FILE *out = f ? f : stdout;
+      fprintf(out, "{\n  \"hwinfo\": {\n    \"version\": \"%s\",\n    \"Arch\": \"%s/%s\"\n  }\n}\n",
+        hd_version() ?: "", s ?: "Unknown", t ?: "Unknown");
+    } else {
     fprintf(f ? f : stdout, "Arch: %s/%s\n", s, t);
+    }
   }
   else if(hw_item == 2004) {
+    if(hd_data->flags.dformat == 2) {
+      FILE *out = f ? f : stdout;
+      fprintf(out, "{\n  \"hwinfo\": {\n    \"version\": \"%s\",\n    \"UML\": %s\n  }\n}\n",
+        hd_version() ?: "", uml ? "true" : "false");
+    } else {
     fprintf(f ? f : stdout, "UML: %s\n", uml ? "yes" : "no");
+    }
   }
   else if(hw_item == 2005) {
+    if(hd_data->flags.dformat == 2) {
+      FILE *out = f ? f : stdout;
+      fprintf(out, "{\n  \"hwinfo\": {\n    \"version\": \"%s\",\n    \"Xen\": %s\n  }\n}\n",
+        hd_version() ?: "", xen ? "true" : "false");
+    } else {
     fprintf(f ? f : stdout, "Xen: %s\n", xen ? "yes" : "no");
+    }
   }
   else {
-    if(is_short) {
+    if(hd_data->flags.dformat == 2) {
+      /* JSON output: wrap devices (or short summary) in one document */
+      dump_json_doc(hd_data, hd0, f ? f : stdout, is_short);
+    }
+    else if(is_short) {
       /* always to stdout */
       do_short(hd_data, hd0, stdout);
       if(f) do_short(hd_data, hd0, f);
@@ -694,7 +751,7 @@ void do_hw(hd_data_t *hd_data, FILE *f, int hw_item)
     }
   }
 
-  if(hw_item == hw_display && hd0) {
+  if(hw_item == hw_display && hd0 && hd_data->flags.dformat != 2) {
     fprintf(f ? f : stdout, "\nPrimary display adapter: #%u\n", hd_display_adapter(hd_data));
   }
 
@@ -737,7 +794,12 @@ void do_hw_multi(hd_data_t *hd_data, FILE *f, hd_hw_item_t *hw_items)
     );
   }
 
-  if(is_short) {
+  if(hd_data->flags.dformat == 2) {
+    /* JSON output: one document with all devices (or short summary) */
+    dump_json_doc(hd_data, hd0, stdout, is_short);
+    if(f) dump_json_doc(hd_data, hd0, f, is_short);
+  }
+  else if(is_short) {
     /* always to stdout */
     do_short(hd_data, hd0, stdout);
     if(f) do_short(hd_data, hd0, f);
@@ -779,6 +841,69 @@ void do_short(hd_data_t *hd_data, hd_t *hd, FILE *f)
     }
   }
 #endif
+}
+
+
+/*
+ * JSON short output ("--short --format 2"): groups devices by hardware item,
+ * each group an array of {"Device":..., "Model":...}.
+ * Writes the inner object only (without the surrounding "hwinfo" wrapper);
+ * dump_json_doc() adds the wrapper.
+ */
+void do_short_json(hd_data_t *hd_data, hd_t *hd, FILE *f)
+{
+#ifndef LIBHD_TINY
+  hd_hw_item_t item;
+  hd_t *hd1;
+  char *s;
+  int first_group = 1;
+
+  fprintf(f, "{\n");
+  for(item = 1; item < hw_all; item++) {
+    int i = 0;
+    s = hd_hw_item_name(item);
+    if(!s) continue;
+    if(item == hw_sys) continue;
+
+    for(hd1 = hd; hd1; hd1 = hd1->next) {
+      if(hd1->hw_class == item) {
+        if(!i++) {
+          if(!first_group) fprintf(f, ",\n");
+          first_group = 0;
+          fprintf(f, "  \"%s\": [\n", s);
+        } else {
+          fprintf(f, ",\n");
+        }
+        fprintf(f, "    {\"Device\": ");
+        json_print_string(f, hd1->unix_dev_name ? hd1->unix_dev_name : "");
+        fprintf(f, ", \"Model\": ");
+        json_print_string(f, hd1->model ? hd1->model : "???");
+        fprintf(f, "}");
+      }
+    }
+    if(i) fprintf(f, "\n  ]");
+  }
+  fprintf(f, "\n}");
+#endif
+}
+
+/*
+ * Wrap a device list (or short summary) in the top-level JSON document:
+ *   {"hwinfo": {"version": "...", "devices": [ ... ]}}   (detailed)
+ *   {"hwinfo": {"version": "...", "short":   { ... }}}     (short)
+ */
+void dump_json_doc(hd_data_t *hd_data, hd_t *hd0, FILE *out, int short_mode)
+{
+  fprintf(out, "{\n  \"hwinfo\": {\n    \"version\": \"%s\",\n",
+    hd_version() ?: "");
+  if(short_mode) {
+    fprintf(out, "    \"short\": ");
+    do_short_json(hd_data, hd0, out);
+  } else {
+    fprintf(out, "    \"devices\": ");
+    hd_dump_list_json(hd_data, hd0, out);
+  }
+  fprintf(out, "\n  }\n}\n");
 }
 
 
@@ -851,6 +976,13 @@ void help()
     "    --dump-db N\n"
     "        Dump hardware data base. N is either 0 for the external data\n"
     "        base in /var/lib/hardware, or 1 for the internal data base.\n"
+    "    --format N\n"
+    "        Select an alternative output format. N=0 is the default text\n"
+    "        format, N=1 a slightly more machine-friendly text format, N=2\n"
+    "        JSON output (structured; keys mirror the text labels such as\n"
+    "        \"Hardware Class\"). Set the environment variable\n"
+    "        HWINFO_JSON_LOWERCASE to any non-empty value to emit all-lowercase\n"
+    "        keys with underscores instead of spaces. N=3 is reserved.\n"
     "    --version\n"
     "        Print libhd version.\n"
     "    --help\n"
